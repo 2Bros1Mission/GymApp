@@ -21,7 +21,7 @@ const makeStyles = (colors: ColorPalette) => StyleSheet.create({
   sectionBody: { fontSize: FontSize.sm, color: colors.textSecondary, lineHeight: 22 },
 });
 
-const SECTIONS = [1, 2, 3, 4, 5, 6] as const;
+const SECTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export default function TermsScreen() {
   const router = useRouter();

@@ -101,6 +101,10 @@ function RootLayoutNav() {
           options={{ animation: 'slide_from_right' }}
         />
         <Stack.Screen
+          name="privacy"
+          options={{ animation: 'slide_from_right' }}
+        />
+        <Stack.Screen
           name="trainer-clients"
           options={{ animation: 'slide_from_right' }}
         />
