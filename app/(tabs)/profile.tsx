@@ -312,6 +312,13 @@ export default function ProfileScreen() {
               />
               <View style={styles.menuDivider} />
               <ProfileMenuItem
+                icon="shield-checkmark-outline"
+                label={t('profile.privacy')}
+                onPress={() => router.push('/privacy')}
+                colors={colors}
+              />
+              <View style={styles.menuDivider} />
+              <ProfileMenuItem
                 icon="log-out-outline"
                 label={t('profile.logout')}
                 danger
