@@ -1,0 +1,87 @@
+name: Challenge Cron
+
+# pg_cron replacement (#135 workaround). Fires the five scheduled challenge
+# functions on their cadences by connecting to Supabase as the elevated
+# owner role and calling each function. Those functions are SECURITY DEFINER
+# and (as of the lock-down migration, PR #167) revoked from anon/authenticated,
+# so ONLY this elevated connection can run them — the app can't.
+#
+# Requires one repository secret:
+#   SUPABASE_DB_URL — the Supabase transaction-pooler connection string
+#     (Dashboard → Project Settings → Database → Connection string → "Transaction",
+#      URI form, port 6543). It embeds the postgres.<ref> user + DB password,
+#      which maps to the function owner, so it keeps EXECUTE after the revoke.
+#
+# GitHub Actions cron is UTC-only and may be delayed or (rarely) skipped under
+# load. That is fine here: all five functions are idempotent and period-keyed
+# (a late or double run is a no-op within the same period). Overlapping runs
+# are safe too — refresh_leaderboard_snapshot's TRUNCATE takes an ACCESS
+# EXCLUSIVE lock, so the DB serializes the only conflicting operation.
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'   # refresh_leaderboard_snapshot — every 30 minutes
+    - cron: '0 * * * *'      # complete_expired_challenges — hourly
+    - cron: '30 2 * * *'     # reset_daily_challenges — daily 02:30 UTC (~04:30/05:30 Europe/Sofia, after the 4 AM day boundary in both DST states)
+    - cron: '30 2 * * 1'     # reset_weekly_challenges — Mondays 02:30 UTC
+    - cron: '30 2 1 * *'     # reset_monthly_challenges — 1st of month 02:30 UTC
+  workflow_dispatch:
+    inputs:
+      function:
+        description: Function to run manually (verification / catch-up)
+        required: true
+        type: choice
+        options:
+          - refresh_leaderboard_snapshot
+          - complete_expired_challenges
+          - reset_daily_challenges
+          - reset_weekly_challenges
+          - reset_monthly_challenges
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve which function to run
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_FN: ${{ github.event.inputs.function }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            fn="$INPUT_FN"
+          else
+            case "$SCHEDULE" in
+              '*/30 * * * *') fn="refresh_leaderboard_snapshot" ;;
+              '0 * * * *')    fn="complete_expired_challenges" ;;
+              '30 2 * * *')   fn="reset_daily_challenges" ;;
+              '30 2 * * 1')   fn="reset_weekly_challenges" ;;
+              '30 2 1 * *')   fn="reset_monthly_challenges" ;;
+              *) echo "::error::Unrecognized schedule '$SCHEDULE'"; exit 1 ;;
+            esac
+          fi
+          # fn is only ever one of the five hard-coded case arms or the
+          # constrained choice input — never arbitrary text.
+          echo "fn=$fn" >> "$GITHUB_OUTPUT"
+          echo "Will run: public.$fn()"
+
+      - name: Ensure psql is available
+        run: command -v psql >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+
+      - name: Run scheduled function
+        env:
+          PGCONNECT_TIMEOUT: '15'
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FN: ${{ steps.resolve.outputs.fn }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DB_URL:-}" ]; then
+            echo "::error::SUPABASE_DB_URL secret is not set"; exit 1
+          fi
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "select public.${FN}();"
+          echo "Completed public.${FN}()"
